@@ -46,6 +46,7 @@ import numpy as np
 import torch
 from torch import nn
 
+from qphys.common.device import pick_device
 from qphys.common.seeding import CONVERGENCE_REL_LOSS, converged, noise_floor
 from qphys.lawlearn.relativistic import c_hat_from_momentum_coefficients
 
@@ -134,19 +135,24 @@ def train(
     steps: int = 5000,
     lr: float = 2e-3,
     batch: int = 1024,
+    device: str = "cpu",
 ) -> dict:
     """Fit p(v) and V(x) to (x, v, a). Returns the model and its final loss.
 
     The loss is normalised by mean(a^2) so it is scale-free and the
     pre-declared convergence threshold means the same thing at every v_max.
+
+    `device` is where it trains (see `qphys.common.device`); the returned
+    network is on the CPU, where every readout runs.
     """
+    dev = pick_device(device)
     torch.manual_seed(seed)
-    xt = torch.tensor(np.asarray(x, float), dtype=DTYPE)
-    vt = torch.tensor(np.asarray(v, float), dtype=DTYPE)
-    at = torch.tensor(np.asarray(a, float), dtype=DTYPE)
+    xt = torch.tensor(np.asarray(x, float), dtype=DTYPE, device=dev)
+    vt = torch.tensor(np.asarray(v, float), dtype=DTYPE, device=dev)
+    at = torch.tensor(np.asarray(a, float), dtype=DTYPE, device=dev)
     scale = float(torch.mean(at**2))
 
-    net = LawNet(hidden)
+    net = LawNet(hidden).to(dev)
     opt = torch.optim.Adam(net.parameters(), lr=lr)
     sched = torch.optim.lr_scheduler.CosineAnnealingLR(opt, T_max=steps)
     n = len(at)
@@ -154,7 +160,7 @@ def train(
 
     loss_value = float("nan")
     for _ in range(steps):
-        idx = torch.randint(0, n, (min(batch, n),), generator=gen)
+        idx = torch.randint(0, n, (min(batch, n),), generator=gen).to(dev)
         opt.zero_grad()
         pred = net.accel(xt[idx].clone(), vt[idx].clone())
         loss = torch.mean((pred - at[idx]) ** 2) / scale
@@ -163,7 +169,7 @@ def train(
         sched.step()
         loss_value = float(loss.detach())
 
-    return {"net": net, "rel_loss": loss_value, "seed": seed}
+    return {"net": net.to("cpu"), "rel_loss": loss_value, "seed": seed}
 
 
 # The readout truncates a series, and the truncation itself is biased. Fitting
@@ -306,25 +312,28 @@ def matched_hidden(target_params: int) -> int:
     return best
 
 
-def train_blackbox(x, v, a, seed=0, hidden=91, steps=5000, lr=2e-3, batch=1024):
+def train_blackbox(
+    x, v, a, seed=0, hidden=91, steps=5000, lr=2e-3, batch=1024, device="cpu"
+):
+    dev = pick_device(device)
     torch.manual_seed(seed)
-    xt = torch.tensor(np.asarray(x, float), dtype=DTYPE)
-    vt = torch.tensor(np.asarray(v, float), dtype=DTYPE)
-    at = torch.tensor(np.asarray(a, float), dtype=DTYPE)
+    xt = torch.tensor(np.asarray(x, float), dtype=DTYPE, device=dev)
+    vt = torch.tensor(np.asarray(v, float), dtype=DTYPE, device=dev)
+    at = torch.tensor(np.asarray(a, float), dtype=DTYPE, device=dev)
     scale = float(torch.mean(at**2))
-    net = BlackBox(hidden)
+    net = BlackBox(hidden).to(dev)
     opt = torch.optim.Adam(net.parameters(), lr=lr)
     sched = torch.optim.lr_scheduler.CosineAnnealingLR(opt, T_max=steps)
     gen = torch.Generator().manual_seed(seed)
     n = len(at)
     for _ in range(steps):
-        idx = torch.randint(0, n, (min(batch, n),), generator=gen)
+        idx = torch.randint(0, n, (min(batch, n),), generator=gen).to(dev)
         opt.zero_grad()
         loss = torch.mean((net(xt[idx], vt[idx]) - at[idx]) ** 2) / scale
         loss.backward()
         opt.step()
         sched.step()
-    return net, float(loss.detach())
+    return net.to("cpu"), float(loss.detach())
 
 
 def potential_gradient_coefficient(net: LawNet, x_max: float = 1.0) -> float:
