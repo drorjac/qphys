@@ -173,6 +173,11 @@ the loaders were forced offline for the run that wrote it.
 | `qphys run lawlearn` | hours (not re-timed) | nothing external; simulation only |
 | `qphys run schrodinger` | about 2 min | nothing external; `[sr]` for the PySR rows |
 
+The networks of `lawlearn` can train on an NVIDIA GPU: `QPHYS_DEVICE=auto
+qphys run lawlearn` (or `cuda`). They are small, two 64-unit networks in
+float64, so do not expect a speed-up, and the tables will not match the
+committed CPU ones at 1e-9. Everything else runs on the CPU.
+
 `qphys run collapse` was last re-run on 2026-09-26: `seattle_table.csv` and
 `seattle_memory.json` reproduced byte for byte.
 
